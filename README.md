@@ -159,6 +159,45 @@ Atualize o navegador com **Ctrl+F5**. Detalhes adicionais da execução local: [
 
 ## Testar o sistema
 
+### Popular com alunos de demonstração
+
+O script [`Popular-Demonstracao.py`](scripts/Popular-Demonstracao.py) acrescenta
+seis alunos fictícios no **GCP**, com senha inicial **`senha123`**. São oito
+fichas, 36 exercícios e oito mensalidades de R$ 119,90, com vencimentos relativos
+ao dia da execução. Os CPFs são gerados para a demonstração com dígitos
+verificadores válidos, sem usar dados pessoais fornecidos por terceiros.
+
+| Aluno | Login | Situação inicial |
+|---|---|---|
+| Ana Martins | ana.martins@example.com | Ativa; mensalidade paga e próxima no prazo; fichas concluída e pendente |
+| Bruno Oliveira | bruno.oliveira@example.com | Ativo; mensalidade paga; treino em andamento |
+| Carla Souza | carla.souza@example.com | Inadimplente; uma mensalidade vencida em aberto |
+| Diego Santos | diego.santos@example.com | Inadimplente; duas mensalidades vencidas em aberto |
+| Elisa Costa | elisa.costa@example.com | Inativa; mensalidade paga e treino concluído antes da inativação |
+| Felipe Almeida | felipe.almeida@example.com | Inativo; uma mensalidade vencida em aberto |
+
+No Cloud Shell, com a `develop` atualizada:
+
+```bash
+# Conferir o plano sem acessar a API
+python3 scripts/Popular-Demonstracao.py --preview
+
+# Criar os registros, informando o login da gestão na nuvem
+python3 scripts/Popular-Demonstracao.py
+```
+
+O script não apaga dados nem altera o banco local. Um e-mail já cadastrado faz
+preservar **todo esse cadastro**, incluindo senha, fichas e mensalidades. Repetir
+não duplica os alunos nem desfaz alterações feitas durante a apresentação.
+As execuções usam o login do próprio aluno; os pagamentos são baixas manuais.
+Se ocorrer falha após criar um aluno, os registros parciais permanecem e devem
+ser conferidos/completados pela plataforma. Escritas não são repetidas
+automaticamente, pois a operação pode ter sido gravada antes de uma falha de rede.
+
+Para popular deliberadamente o ambiente local, use
+`python scripts/Popular-Demonstracao.py --base-url http://localhost:8081`, com
+as credenciais locais. Sem essa opção, o destino é o GCP.
+
 ### Fluxo completo — PowerShell local
 
 ```powershell
