@@ -4,10 +4,6 @@ Projeto da disciplina de **Sistemas Distribuídos** para cadastrar alunos, organ
 
 A versão final utiliza **cinco serviços no Google Cloud Run** e **PostgreSQL no Cloud SQL**. As imagens ficam no Artifact Registry e a publicação utiliza Cloud Build. Nenhum componente da aplicação depende de execução direta em uma VM do Compute Engine.
 
-**Branch da entrega final:** [`main`](https://github.com/igordantas-dev/Trabalho-de-SD/tree/main).
-
-**Branch de desenvolvimento:** [`develop`](https://github.com/igordantas-dev/Trabalho-de-SD/tree/develop).
-
 ## Acessar o sistema
 
 Não é necessário instalar programas nem manter um computador ou Cloud Shell aberto para usar a versão publicada.
