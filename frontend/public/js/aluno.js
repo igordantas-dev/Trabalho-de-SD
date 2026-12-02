@@ -15,14 +15,16 @@ class AlunoApp {
 
   async init() {
     this.setupEventListeners();
-
-    // Carrega alunos para o select de identificação
-    await this.carregarAlunosParaSelect();
-
-    if (this.token && this.alunoId) {
-      await this.carregarDadosDoAluno();
-    } else {
-      this.mostrarTelaLogin();
+    this.mostrarTelaLogin();
+    if (this.token) {
+      try {
+        const resp = await this.apiRequest('/api/sessao');
+        if (!resp.ok) return;
+        const sessao = await resp.json();
+        if (sessao.perfil !== 'ALUNO' || !sessao.alunoId) { this.logout(false); return; }
+        this.alunoId = sessao.alunoId;
+        await this.carregarDadosDoAluno();
+      } catch (error) { this.mostrarToast(error.message, 'danger'); }
     }
   }
 
@@ -49,14 +51,14 @@ class AlunoApp {
     }
 
     try {
-      const response = await fetch(endpoint, {
+      const response = await GymHttp.request(endpoint, {
         ...options,
         headers
       });
 
       if (response.status === 401) {
-        this.logout();
-        this.mostrarToast('Sessão expirada. Faça login novamente.', 'warning');
+        this.logout(false);
+        this.mostrarToast('Sua sessão expirou. Entre novamente.', 'warning');
       }
 
       return response;
@@ -68,74 +70,41 @@ class AlunoApp {
 
   // ─── Autenticação do Aluno ───────────────────────────────────────────────
 
-  async carregarAlunosParaSelect() {
-    const select = document.getElementById('login-aluno-select');
-    if (!select) return;
-
+  async login(email, senha) {
+    const botao = document.getElementById('btn-entrar-aluno');
+    const alerta = document.getElementById('alerta-login-aluno');
+    if (botao.disabled) return;
+    botao.disabled = true; alerta.classList.add('d-none');
     try {
-      // Usamos chamada com token de busca inicial
-      const tokenDemo = await (await fetch('/api/gerarToken')).json();
-      const resp = await fetch('/api/listarAlunos', {
-        headers: {
-          'Authorization': `Bearer ${tokenDemo.token}`,
-          'Content-Type': 'application/json'
-        }
+      const resp = await GymHttp.request('/api/autenticar', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({username:email.trim(), senha, perfil:'ALUNO'})
       });
-
-      if (resp.ok) {
-        this.alunosDisponiveis = await resp.json();
-        if (this.alunosDisponiveis.length === 0) {
-          select.innerHTML = '<option value="">Nenhum aluno cadastrado no sistema</option>';
-        } else {
-          select.innerHTML = '<option value="">-- Selecione seu nome --</option>' +
-            this.alunosDisponiveis.map(a => `<option value="${a.id}">${a.nome} (${a.cpf})</option>`).join('');
-          
-          if (this.alunoId) {
-            select.value = this.alunoId;
-          }
-        }
-      }
-    } catch (e) {
-      select.innerHTML = '<option value="">Erro ao carregar lista de alunos</option>';
-    }
-  }
-
-  async login(alunoId, senha) {
-    try {
-      // Autentica via JWT
-      const resp = await fetch('/api/autenticar', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: 'aluno', senha })
-      });
-
-      if (!resp.ok) {
-        this.mostrarToast('Credenciais inválidas para o login.', 'danger');
-        return;
-      }
-
       const data = await resp.json();
-      this.token = data.token;
-      this.alunoId = alunoId;
-
+      if (!resp.ok) { alerta.textContent = data.mensagem; alerta.classList.remove('d-none'); return; }
+      if (data.perfil !== 'ALUNO' || !data.alunoId || !data.token) throw new Error('Esta conta não pode acessar o Portal do Aluno.');
+      this.token = data.token; this.alunoId = data.alunoId;
       localStorage.setItem('gymdist_aluno_jwt', this.token);
       localStorage.setItem('gymdist_aluno_id', this.alunoId);
-
-      this.mostrarToast('Login realizado com sucesso! Bem-vindo.', 'success');
+      document.getElementById('form-login-aluno').reset();
+      this.mostrarToast('Login realizado com sucesso.', 'success');
       await this.carregarDadosDoAluno();
-    } catch (e) {
-      this.mostrarToast(`Erro ao conectar: ${e.message}`, 'danger');
-    }
+    } catch (error) {
+      alerta.textContent = error.message; alerta.classList.remove('d-none');
+    } finally { botao.disabled = false; }
   }
 
-  logout() {
+  logout(confirmar = true) {
+    const alteracoes = Array.from(document.querySelectorAll('.input-carga-real, .chk-concluido')).some(campo =>
+      campo.type === 'checkbox' ? campo.checked !== campo.defaultChecked : campo.value !== campo.defaultValue);
+    if (confirmar && alteracoes && !window.confirm('Há alterações no treino não salvas. Deseja descartá-las e sair do portal?')) return false;
     this.token = null;
     this.alunoId = null;
     this.alunoDados = null;
     localStorage.removeItem('gymdist_aluno_jwt');
     localStorage.removeItem('gymdist_aluno_id');
-    this.mostrarTelaLogin();
-    this.mostrarToast('Sessão encerrada.', 'info');
+    window.location.reload();
+    return true;
   }
 
   // ─── Carregamento de Dados do Aluno ──────────────────────────────────────
@@ -156,7 +125,7 @@ class AlunoApp {
           this.carregarMinhasMensalidades()
         ]);
       } else {
-        this.logout();
+        this.logout(false);
       }
     } catch (e) {
       console.error('Erro ao buscar dados do aluno:', e);
@@ -203,6 +172,7 @@ class AlunoApp {
     container.innerHTML = '<p class="text-muted text-center py-4">⏳ Carregando suas fichas de treino...</p>';
 
     try {
+      await this.atualizarMatricula();
       const resp = await this.apiRequest(`/api/listarFichasAluno/${this.alunoId}`);
       if (resp.ok) {
         const fichas = await resp.json();
@@ -232,7 +202,15 @@ class AlunoApp {
     }
   }
 
+  async atualizarMatricula() {
+    const resp = await this.apiRequest(`/api/buscarAluno/${this.alunoId}`);
+    if (!resp.ok) throw new Error('Não foi possível conferir a situação da matrícula. Recarregue e tente novamente.');
+    this.alunoDados = await resp.json();
+    this.renderizarCabecalhoEPerfil();
+  }
+
   renderizarFichas(fichas, container) {
+    const inativo = this.alunoDados?.status === 'INATIVO';
     if (!fichas || fichas.length === 0) {
       container.innerHTML = `
         <div class="text-center py-5">
@@ -246,24 +224,26 @@ class AlunoApp {
     container.innerHTML = fichas.map(f => {
       const badgeStatus = f.status === 'CONCLUIDO'
         ? '<span class="badge badge-success">Concluído</span>'
-        : '<span class="badge badge-warning">Pendente</span>';
+        : f.itens.some(item => item.concluido)
+          ? '<span class="badge badge-warning">Em andamento</span>'
+          : '<span class="badge badge-warning">Pendente</span>';
 
       const itensHtml = f.itens.map(item => `
         <div class="exercicio-item-card" data-item-id="${item.id}">
           <div>
-            <strong>${item.nomeExercicio}</strong><br>
-            <small class="text-muted">${item.grupoMuscular || 'Geral'}</small>
+            <strong>${this.escaparTexto(item.nomeExercicio)}</strong><br>
+            <small class="text-muted">${this.escaparTexto(item.grupoMuscular || 'Geral')}</small>
           </div>
           <div>${item.series}x${item.repeticoes}</div>
           <div title="Carga sugerida pelo instrutor">Sug.: ${item.cargaSugerida}kg</div>
           <div>
-            <input type="number" step="0.5" class="form-control form-control-sm input-carga-real"
+            <input type="number" step="0.5" min="0" max="1000" class="form-control form-control-sm input-carga-real"
                    value="${item.cargaUsada > 0 ? item.cargaUsada : item.cargaSugerida}"
-                   placeholder="Peso usado (kg)">
+                   placeholder="Peso usado (kg)" ${inativo ? 'disabled' : ''}>
           </div>
           <div>
             <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer;">
-              <input type="checkbox" class="chk-concluido" ${item.concluido ? 'checked' : ''}>
+              <input type="checkbox" class="chk-concluido" ${inativo ? 'disabled' : ''} ${item.concluido ? 'checked' : ''}>
               <span class="text-xs">Feito</span>
             </label>
           </div>
@@ -274,8 +254,8 @@ class AlunoApp {
         <div class="ficha-card" id="card-ficha-${f.id}">
           <div class="ficha-header">
             <div>
-              <strong>${f.titulo}</strong>
-              <small class="text-muted d-block">Objetivo: ${f.objetivo} · Criada em: ${f.dataCriacao || 'Recente'}</small>
+              <strong>${this.escaparTexto(f.titulo)}</strong>
+              <small class="text-muted d-block">Objetivo: ${this.escaparTexto(f.objetivo)} · Criada em: ${f.dataCriacao || 'Recente'}</small>
             </div>
             ${badgeStatus}
           </div>
@@ -292,9 +272,9 @@ class AlunoApp {
           </div>
 
           <div class="ficha-footer">
-            <small class="text-muted">Ajuste os pesos usados hoje e marque a execução do treino.</small>
-            <button class="btn btn-sm btn-primary" onclick="alunoApp.registrarExecucaoTreino('${f.id}')">
-              Salvar Execução do Treino
+            <small class="text-muted">${inativo ? 'Matrícula inativa: histórico disponível apenas para consulta.' : 'Ajuste os pesos usados hoje e marque a execução do treino.'}</small>
+            <button class="btn btn-sm btn-primary" onclick="alunoApp.registrarExecucaoTreino('${f.id}')" ${inativo ? 'disabled' : ''}>
+              ${inativo ? 'Registro bloqueado' : 'Salvar Execução do Treino'}
             </button>
           </div>
         </div>
@@ -309,26 +289,33 @@ class AlunoApp {
     const rows = card.querySelectorAll('.exercicio-item-card[data-item-id]');
     const itens = [];
 
-    rows.forEach(row => {
-      const itemId = row.dataset.itemId;
-      const cargaUsada = parseFloat(row.querySelector('.input-carga-real')?.value) || 0;
-      const concluido = row.querySelector('.chk-concluido')?.checked || false;
-
-      itens.push({
-        itemId,
-        cargaUsada,
-        concluido
-      });
-    });
+    for (const row of rows) {
+      const valor = row.querySelector('.input-carga-real')?.value;
+      const cargaUsada = Number(valor);
+      if (valor === '' || !Number.isFinite(cargaUsada) || cargaUsada < 0 || cargaUsada > 1000) {
+        this.mostrarToast('Informe a carga usada em kg, entre 0 e 1000. Não use valores negativos.', 'warning');
+        return;
+      }
+      itens.push({ itemId:row.dataset.itemId, cargaUsada, concluido:row.querySelector('.chk-concluido')?.checked || false });
+    }
 
     try {
+      await this.atualizarMatricula();
+      if (this.alunoDados.status === 'INATIVO') {
+        this.mostrarToast('Matrícula inativa. O registro de execução está bloqueado. Procure a administração da academia.', 'warning');
+        await this.carregarMeusTreinos();
+        return;
+      }
       const resp = await this.apiRequest(`/api/registrarExecucaoTreino/${fichaId}`, {
         method: 'POST',
         body: JSON.stringify({ itens })
       });
 
       if (resp.ok) {
-        this.mostrarToast('Parabéns! Execução do treino registrada com sucesso.', 'success');
+        const fichaAtualizada = await resp.json();
+        this.mostrarToast(fichaAtualizada.status === 'CONCLUIDO'
+          ? 'Treino concluído! Todos os exercícios foram feitos.'
+          : 'Progresso salvo. O treino continua pendente de conclusão.', 'success');
         await this.carregarMeusTreinos();
       } else {
         const err = await resp.json().catch(() => ({ mensagem: 'Falha ao registrar execução.' }));
@@ -345,7 +332,7 @@ class AlunoApp {
     const tbody = document.getElementById('tbody-minhas-mensalidades');
     if (!tbody || !this.alunoId) return;
 
-    tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-4">⏳ Carregando mensalidades...</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-4">⏳ Carregando mensalidades...</td></tr>';
 
     try {
       const resp = await this.apiRequest(`/api/listarMensalidadesAluno/${this.alunoId}`);
@@ -353,16 +340,46 @@ class AlunoApp {
         const mensalidades = await resp.json();
         this.renderizarMensalidades(mensalidades, tbody);
       } else {
-        tbody.innerHTML = '<tr><td colspan="7" class="text-center text-danger py-4">Erro ao carregar mensalidades.</td></tr>';
+        const err = await resp.json().catch(() => ({}));
+        this.mostrarErroMensalidades(tbody, err.mensagem || `Não foi possível carregar as mensalidades (HTTP ${resp.status}).`);
       }
     } catch (e) {
-      tbody.innerHTML = `<tr><td colspan="7" class="text-center text-danger py-4">Erro de conexão: ${e.message}</td></tr>`;
+      this.mostrarErroMensalidades(tbody, 'Falha de conexão. Tente recarregar as mensalidades.');
     }
+  }
+
+  mostrarErroMensalidades(tbody, mensagem) {
+    tbody.replaceChildren();
+    const linha = tbody.insertRow();
+    const celula = linha.insertCell();
+    celula.colSpan = 6;
+    celula.className = 'text-center py-4';
+    const texto = document.createElement('p');
+    texto.textContent = mensagem;
+    const botao = document.createElement('button');
+    botao.type = 'button';
+    botao.className = 'btn btn-sm btn-outline mt-2';
+    botao.textContent = 'Tentar novamente';
+    botao.addEventListener('click', () => this.carregarMinhasMensalidades());
+    celula.append(texto, botao);
+  }
+
+  formatarData(valor, incluirHora = false) {
+    if (!valor) return '—';
+    const partes = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/.exec(valor);
+    if (!partes) return '—';
+    return `${partes[3]}/${partes[2]}/${partes[1]}` + (incluirHora && partes[4] ? ` às ${partes[4]}:${partes[5]}` : '');
+  }
+
+  escaparTexto(valor) {
+    const texto = document.createElement('span');
+    texto.textContent = valor;
+    return texto.innerHTML;
   }
 
   renderizarMensalidades(mensalidades, tbody) {
     if (!mensalidades || mensalidades.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-4">Você não possui faturas ou mensalidades registradas.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-4">Você não possui faturas ou mensalidades registradas.</td></tr>';
       return;
     }
 
@@ -373,49 +390,18 @@ class AlunoApp {
           ? '<span class="badge badge-danger">Atrasado</span>'
           : '<span class="badge badge-warning">Pendente</span>';
 
-      const valorFmt = `R$ ${Number(m.valor).toFixed(2)}`;
-      const botaoAcao = m.status !== 'PAGO'
-        ? `<button class="btn btn-xs btn-primary" onclick="alunoApp.abrirModalPagamento('${m.id}', '${m.descricao || 'Mensalidade'}', ${m.valor})">Pagar Agora</button>`
-        : '<span class="text-xs text-muted">Quitado ✓</span>';
-
+      const valorFmt = Number(m.valor).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
       return `
         <tr>
-          <td><strong>${m.descricao || 'Mensalidade'}</strong></td>
+          <td><strong>${this.escaparTexto(m.descricao || 'Mensalidade')}</strong></td>
           <td><strong>${valorFmt}</strong></td>
-          <td>${m.dataVencimento || '—'}</td>
+          <td>${this.formatarData(m.dataVencimento)}</td>
           <td>${statusBadge}</td>
-          <td>${m.dataPagamento || '—'}</td>
-          <td>${m.formaPagamento || '—'}</td>
-          <td>${botaoAcao}</td>
+          <td>${this.formatarData(m.dataPagamento, true)}</td>
+          <td>${this.escaparTexto(m.formaPagamento || '—')}</td>
         </tr>
       `;
     }).join('');
-  }
-
-  abrirModalPagamento(id, descricao, valor) {
-    document.getElementById('aluno-pagamento-id').value = id;
-    document.getElementById('aluno-pagamento-detalhes').textContent = `${descricao} — R$ ${Number(valor).toFixed(2)}`;
-    this.abrirModal('modal-pagamento-aluno');
-  }
-
-  async confirmarPagamento(id, formaPagamento) {
-    try {
-      const resp = await this.apiRequest(`/api/registrarPagamentoMensalidade/${id}`, {
-        method: 'POST',
-        body: JSON.stringify({ formaPagamento })
-      });
-
-      if (resp.ok) {
-        this.mostrarToast('Pagamento confirmado com sucesso!', 'success');
-        this.fecharModal('modal-pagamento-aluno');
-        await this.carregarMinhasMensalidades();
-      } else {
-        const err = await resp.json().catch(() => ({ mensagem: 'Falha no pagamento' }));
-        this.mostrarToast(err.mensagem || 'Não foi possível quitar a mensalidade.', 'danger');
-      }
-    } catch (e) {
-      this.mostrarToast(`Falha de comunicação: ${e.message}`, 'danger');
-    }
   }
 
   // ─── Navegação e UI Helpers ──────────────────────────────────────────────
@@ -455,13 +441,9 @@ class AlunoApp {
       info: 'ℹ️'
     };
 
-    toast.innerHTML = `
-      <div class="toast-icon">${icones[tipo] || '•'}</div>
-      <div class="toast-content">
-        <div class="toast-message">${mensagem}</div>
-      </div>
-      <button class="toast-close">&times;</button>
-    `;
+    const mensagemEl = document.createElement('span'); mensagemEl.textContent = mensagem;
+    const fechar = document.createElement('button'); fechar.className = 'toast-close'; fechar.textContent = '×';
+    toast.append(mensagemEl, fechar);
 
     toast.querySelector('.toast-close').addEventListener('click', () => {
       toast.remove();
@@ -477,6 +459,9 @@ class AlunoApp {
   }
 
   setupEventListeners() {
+    window.addEventListener('unhandledrejection', event => {
+      event.preventDefault(); this.mostrarToast('Não foi possível concluir a operação. Tente novamente em instantes.', 'danger');
+    });
     // Abas
     document.querySelectorAll('.nav-tab').forEach(tab => {
       tab.addEventListener('click', () => this.navegarParaAba(tab.dataset.tab));
@@ -485,14 +470,7 @@ class AlunoApp {
     // Login Form
     document.getElementById('form-login-aluno')?.addEventListener('submit', (e) => {
       e.preventDefault();
-      const alunoId = document.getElementById('login-aluno-select').value;
-      const senha = document.getElementById('login-senha-aluno').value;
-
-      if (!alunoId) {
-        this.mostrarToast('Selecione seu nome de aluno.', 'warning');
-        return;
-      }
-      this.login(alunoId, senha);
+      this.login(document.getElementById('login-email-aluno').value, document.getElementById('login-senha-aluno').value);
     });
 
     // Logout
@@ -512,13 +490,7 @@ class AlunoApp {
       this.mostrarToast('Mensalidades atualizadas.', 'info');
     });
 
-    // Submissão do Pagamento
-    document.getElementById('form-aluno-pagar')?.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const id = document.getElementById('aluno-pagamento-id').value;
-      const forma = document.getElementById('aluno-pagamento-forma').value;
-      this.confirmarPagamento(id, forma);
-    });
+
   }
 }
 

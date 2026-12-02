@@ -11,3 +11,12 @@ target/
 .classpath
 .project
 .DS_Store
+
+# Cache dos scripts Python
+__pycache__/
+*.py[cod]
+
+# Credenciais privadas locais
+.env
+.env.*
+!.env.example
